@@ -88,6 +88,10 @@ flowchart LR
    - 每个沙箱目录在内存中绑定唯一属主会话；标题改名、路径改写、GC 与归档清理全部先校验归属，**绝不移动或删除其它会话的目录**。
    - 子代理（subagent）继续继承父会话目录（保持 DSH 原生可见性），但其标题事件不再改写父目录；父目录改名后子代理自动跟随。
    - 工作目录缺失时（外部删除、改名竞态、GC 竞态）自动重建，无法重建时回退宿主自愈或按自身短 ID 找回目录，工具不会再拿到不存在的目录（消除 `spawn bash ENOENT`）。
+5. **DSH 0.3 兼容与旧会话恢复（v0.2.0）**：
+   - 适配 Cordis 4：根上下文改用 `ctx[Symbol.for('cordis.root')]`（`ctx.root` 在 0.3 中读取即抛错，插件会加载失败）。
+   - 目录变更事件按宿主能力选择：DSH 0.3 记录 `workspace-root/change`，0.2 及更早记录 `working-directory/change`。
+   - 旧会话自愈：0.3 不再读取 `working-directory/change`，插件会从会话日志、目录名短 ID 或父会话目录找回真实目录，并用当前宿主认识的事件重新记录，恢复 `WORKING_DIRECTORY_UNAVAILABLE`。
 
 ---
 

@@ -15,6 +15,7 @@ import {
   resolveSessionDir,
 } from '../lib/patch.js'
 import { cleanOrphans, shortSessionId } from '../lib/gc.js'
+import { CWD_EVENT, LEGACY_CWD_EVENT } from '../lib/host.js'
 
 async function stage() {
   return await mkdtemp(join(tmpdir(), 'dsh-regression-'))
@@ -38,12 +39,13 @@ const exists = async (path) => {
 }
 
 /**
- * A small DSH stand-in: sessions append working-directory/change events into a
- * projection, the working-directory service behaves like the host one (stat,
- * fall back to the header cwd), and session creation reads Workspace.path the
- * way the real session controller does.
+ * A small DSH stand-in. The default imitates DSH 0.3: the directory projection
+ * only honours `workspace-root/change`, `workingDirectory.host()` exists, and a
+ * Session whose directory vanished makes `ensure` restore the header project or
+ * throw. `legacy: true` imitates DSH 0.2, where the event is
+ * `working-directory/change` and the newer spelling is rejected.
  */
-async function harness(root) {
+async function harness(root, { legacy = false } = {}) {
   const workspace = {
     id: 'default-workspace',
     title: 'default-workspace',
@@ -54,15 +56,22 @@ async function harness(root) {
   const sessions = new Map()
   const sessionPaths = new Map()
   const events = []
+  const cwdEvent = legacy ? LEGACY_CWD_EVENT : CWD_EVENT
 
-  const makeSession = (id, header) => ({
-    id,
-    header: Object.freeze({ id, createdAt: Date.now(), isSeeded: false, ...header }),
-    append(type, data) {
-      events.push({ id, type, data })
-      if (type === 'working-directory/change') projection.set(id, data.cwd)
-    },
-  })
+  const makeSession = (id, header) => {
+    const log = []
+    return {
+      id,
+      header: Object.freeze({ id, createdAt: Date.now(), isSeeded: false, ...header }),
+      snapshotEvents: () => log,
+      append(type, data) {
+        if (legacy && type === CWD_EVENT) throw new Error(`unknown session event type "${type}"`)
+        log.push({ type, data, seq: log.length, time: Date.now() })
+        events.push({ id, type, data })
+        if (type === cwdEvent) projection.set(id, data.cwd)
+      },
+    }
+  }
 
   const sessionStore = {
     get: id => sessions.get(id),
@@ -70,7 +79,10 @@ async function harness(root) {
   }
 
   const wd = {
-    workingDirectoryProjectionHandle: { stateOf: session => projection.get(session.id) ?? null },
+    workingDirectoryProjectionHandle: {
+      stateOf: session => projection.get(session.id) ?? session.header.cwd ?? null,
+    },
+    ...(legacy ? {} : { host: () => undefined }),
     get(session) {
       return projection.get(session.id) ?? session.header.cwd
     },
@@ -80,16 +92,19 @@ async function harness(root) {
       if (await isDir(current)) return current
       const original = session.header.cwd
       if (await isDir(original)) {
-        session.append('working-directory/change', { cwd: original })
+        session.append(cwdEvent, { cwd: original })
         return original
       }
-      throw new Error(`working-directory: directory does not exist: ${JSON.stringify(original)}`)
+      throw new Error(
+        `working-directory: directory does not exist: ${JSON.stringify(original)}; `
+        + `the current working directory ${JSON.stringify(current)} is also unavailable`,
+      )
     },
     async set(agent, path) {
       const session = agent.session
       const current = this.get(session)
       const target = isAbsolute(path) ? path : resolve(join(current, path))
-      session.append('working-directory/change', { cwd: target })
+      session.append(cwdEvent, { cwd: target })
       return target
     },
   }
@@ -123,10 +138,10 @@ async function harness(root) {
   }
 
   const ctx = {
-    root: { workspaceRegistry: registry, sessionController: controller },
     workspaceRegistry: registry,
     sessionController: controller,
     sessions: sessionStore,
+    workingDirectory: wd,
     get(name) {
       if (name === 'workingDirectory') return wd
       if (name === 'sessions') return sessionStore
@@ -152,6 +167,7 @@ async function harness(root) {
     projection,
     events,
     makeSession,
+    cwdEvent,
     dispose() {
       unpatchWd()
       unpatchCreate()
@@ -182,8 +198,7 @@ test('a subagent never hijacks the parent session directory (incident replay)', 
     assert.equal(await isDir(renamedParentDir), true)
     assert.match(renamedParentDir, new RegExp(`${shortSessionId(parentId)}$`))
 
-    // Two subagents are spawned the way dsh-subagent does it: the child cwd is
-    // derived from the parent's working directory, then committed with set().
+    // Two subagents are spawned the way dsh-subagent does it.
     const children = []
     for (let index = 0; index < 2; index += 1) {
       const childId = randomUUID()
@@ -196,8 +211,6 @@ test('a subagent never hijacks the parent session directory (incident replay)', 
       const inherited = resolve(await h.wd.ensure({ session: parent }), '.')
       assert.equal(inherited, renamedParentDir)
       const committed = await h.wd.set({ session: child }, inherited)
-      // Inheritance is preserved: the subagent works in the parent's directory
-      // and never claims ownership of it.
       assert.equal(committed, renamedParentDir)
       assert.equal(h.iso.sessionPath(childId), undefined)
       children.push({ id: childId, session: child })
@@ -244,6 +257,158 @@ test('a subagent never hijacks the parent session directory (incident replay)', 
   }
 })
 
+test('a session written before DSH 0.3 recovers the directory its log records', async () => {
+  const root = await stage()
+  const h = await harness(root)
+  try {
+    const sessionId = 'session-d1f73ff3-26db-4c65-add4-8df9773af529'
+    const short = shortSessionId(sessionId)
+    const realDir = join(root, `session-接手对话并执行查询-${short}`)
+    await mkdir(realDir)
+    await writeFile(join(realDir, 'work.txt'), 'kept')
+
+    // The header names a directory the plugin renamed away, and the log only
+    // carries the event DSH 0.3 no longer reads.
+    const session = h.makeSession(sessionId, { cwd: join(root, 'session-ac72c1a8') })
+    h.sessions.set(sessionId, session)
+    session.append(LEGACY_CWD_EVENT, { cwd: join(root, `session-${short}`) })
+    session.append(LEGACY_CWD_EVENT, { cwd: realDir })
+
+    // Cold start: the isolation state knows nothing.
+    assert.equal(h.iso.sessionPath(sessionId), undefined)
+
+    const recovered = await h.wd.ensure({ session })
+    assert.equal(recovered, realDir)
+    assert.equal(await isDir(recovered), true)
+    assert.equal(await exists(join(realDir, 'work.txt')), true)
+    assert.equal(h.iso.sessionPath(sessionId), realDir)
+    // The recovery is recorded with the event this host reads.
+    assert.equal(h.projection.get(sessionId), realDir)
+    assert.equal(h.events.some(entry => entry.id === sessionId && entry.type === CWD_EVENT), true)
+  } finally {
+    h.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a legacy session with no recorded directory falls back to its short id', async () => {
+  const root = await stage()
+  const h = await harness(root)
+  try {
+    const sessionId = 'session-0badc0de-1111-2222-3333-444455556666'
+    const short = shortSessionId(sessionId)
+    const realDir = join(root, `session-历史标题-${short}`)
+    await mkdir(realDir)
+
+    const session = h.makeSession(sessionId, { cwd: join(root, 'session-missing') })
+    h.sessions.set(sessionId, session)
+
+    const recovered = await h.wd.ensure({ session })
+    assert.equal(recovered, realDir)
+    assert.equal(h.iso.sessionPath(sessionId), realDir)
+  } finally {
+    h.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a legacy session with nothing on disk gets a fresh directory', async () => {
+  const root = await stage()
+  const h = await harness(root)
+  try {
+    const sessionId = 'session-55667788-99aa-bbcc-ddee-ff0011223344'
+    const session = h.makeSession(sessionId, { cwd: join(root, 'session-missing') })
+    h.sessions.set(sessionId, session)
+
+    const recovered = await h.wd.ensure({ session })
+    assert.equal(recovered, join(root, `session-${shortSessionId(sessionId)}`))
+    assert.equal(await isDir(recovered), true)
+    assert.equal(h.iso.sessionPath(sessionId), recovered)
+  } finally {
+    h.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a legacy subagent follows the directory its parent recovers', async () => {
+  const root = await stage()
+  const h = await harness(root)
+  try {
+    const parentId = 'session-77b0019b-e7a2-4b13-96a6-39751c92c8f6'
+    const parentDir = join(root, `session-调研并回复-Gist-评论-${shortSessionId(parentId)}`)
+    await mkdir(parentDir)
+
+    const parent = h.makeSession(parentId, { cwd: join(root, 'session-2e13d60c') })
+    h.sessions.set(parentId, parent)
+    parent.append(LEGACY_CWD_EVENT, { cwd: parentDir })
+
+    const childId = 'd867a7d6-5817-4642-9a91-58f78887eaf7'
+    const child = h.makeSession(childId, {
+      cwd: parent.header.cwd,
+      parentSession: parentId,
+      origin: 'subagent',
+    })
+    h.sessions.set(childId, child)
+
+    const inherited = await h.wd.ensure({ session: child })
+    assert.equal(inherited, parentDir)
+    // The child never claims the parent's directory.
+    assert.equal(h.iso.sessionPath(childId), undefined)
+    assert.equal(h.iso.ownerSessionOf(parentDir), parentId)
+  } finally {
+    h.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a Host move wins over the directory the plugin recorded', async () => {
+  const root = await stage()
+  const h = await harness(root)
+  try {
+    const sessionId = 'session-33445566-7788-99aa-bbcc-ddeeff001122'
+    const recordedDir = join(root, `session-${shortSessionId(sessionId)}`)
+    const movedDir = join(root, 'moved-by-host')
+    await mkdir(recordedDir)
+    await mkdir(movedDir)
+    h.iso.recordSessionPath(sessionId, recordedDir)
+
+    const session = h.makeSession(sessionId, { cwd: recordedDir })
+    h.sessions.set(sessionId, session)
+    session.append(CWD_EVENT, { cwd: movedDir })
+
+    const current = await h.wd.ensure({ session })
+    assert.equal(current, movedDir)
+    assert.equal(h.iso.sessionPath(sessionId), movedDir)
+  } finally {
+    h.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a DSH 0.2 host keeps receiving the legacy directory event', async () => {
+  const root = await stage()
+  const h = await harness(root, { legacy: true })
+  try {
+    const created = await h.controller.create({ workspaceId: h.workspace.id })
+    const sessionId = created.sessionId
+    const session = h.sessions.get(sessionId)
+
+    await renameSessionDirToTitle(sessionId, '旧版主机', h.iso, h.registry, h.ctx, session)
+    const renamed = h.iso.sessionPath(sessionId)
+    assert.notEqual(renamed, undefined)
+    assert.equal(await isDir(renamed), true)
+    assert.equal(h.events.some(entry => entry.id === sessionId && entry.type === LEGACY_CWD_EVENT), true)
+    assert.equal(h.events.some(entry => entry.id === sessionId && entry.type === CWD_EVENT), false)
+
+    // The projection of a 0.2 host follows the legacy event.
+    assert.equal(h.projection.get(sessionId), renamed)
+    assert.equal(await h.wd.ensure({ session }), renamed)
+  } finally {
+    h.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('resolveSessionDir refuses a directory owned by another session', async () => {
   const root = await stage()
   const h = await harness(root)
@@ -273,24 +438,24 @@ test('resolveSessionDir refuses a directory owned by another session', async () 
   }
 })
 
-test('resolveSessionDir refuses a foreign directory by name after a cold restart', async () => {
+test('resolveSessionDir recovers a legacy session from its own log', async () => {
   const root = await stage()
   const h = await harness(root)
   try {
-    const parentId = 'session-0badc0de-1111-2222-3333-444455556666'
-    const parentDir = join(root, `session-${shortSessionId(parentId)}`)
-    await mkdir(parentDir)
+    const sessionId = 'session-13ee64c7-383c-48c5-9de6-da2e3bc05046'
+    const realDir = join(root, `session-旧会话-${shortSessionId(sessionId)}`)
+    await mkdir(realDir)
+    const session = h.makeSession(sessionId, { cwd: join(root, 'session-gone') })
+    h.sessions.set(sessionId, session)
+    session.append(LEGACY_CWD_EVENT, { cwd: realDir })
 
-    const childId = 'aaaa1111-2222-3333-4444-555566667777'
-    const child = h.makeSession(childId, { cwd: parentDir, parentSession: parentId, origin: 'subagent' })
-    h.sessions.set(childId, child)
-    h.projection.set(childId, parentDir)
-    // The isolation state knows nothing yet (cold restart).
-    assert.equal(h.iso.sessionPath(childId), undefined)
-
-    const resolved = await resolveSessionDir(undefined, { sessionId: childId, iso: h.iso, ctx: h.ctx })
-    assert.equal(resolved, undefined)
-    assert.equal(h.iso.sessionPath(childId), undefined)
+    const resolved = await resolveSessionDir(join(root, 'session-gone'), {
+      sessionId,
+      iso: h.iso,
+      ctx: h.ctx,
+    })
+    assert.equal(resolved, realDir)
+    assert.equal(h.iso.sessionPath(sessionId), realDir)
   } finally {
     h.dispose()
     await rm(root, { recursive: true, force: true })
@@ -497,6 +662,28 @@ test('concurrent creates in one Workspace each get their own directory', async (
       const cwd = await h.wd.ensure({ session: h.sessions.get(id) })
       assert.equal(await isDir(cwd), true)
     }
+  } finally {
+    h.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a created session records its real directory even when the header keeps the allocated name', async () => {
+  const root = await stage()
+  const h = await harness(root)
+  try {
+    const created = await h.controller.create({ workspaceId: h.workspace.id })
+    const sessionId = created.sessionId
+    const session = h.sessions.get(sessionId)
+    const dir = h.iso.sessionPath(sessionId)
+
+    assert.equal(await isDir(dir), true)
+    assert.match(dir, new RegExp(`${shortSessionId(sessionId)}$`))
+    // The header still names the allocated directory, which was renamed away.
+    assert.notEqual(session.header.cwd, dir)
+    // The projection points at the directory that exists.
+    assert.equal(h.projection.get(sessionId), dir)
+    assert.equal(await h.wd.ensure({ session }), dir)
   } finally {
     h.dispose()
     await rm(root, { recursive: true, force: true })

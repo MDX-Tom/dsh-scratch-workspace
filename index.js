@@ -3,7 +3,8 @@
  *
  * Provides:
  * 1. Per-session sandbox working directory (session-<id>) within parent workspaces.
- * 2. Permanent multi-version compatibility across DSH 0.1.x and 0.2.x+.
+ * 2. Permanent multi-version compatibility across DSH 0.1.x, 0.2.x and 0.3.x
+ *    (Cordis 4 root context, `workspace-root/change` directory events).
  * 3. Sidebar cleanliness with automatic session grouping under parent workspaces.
  * 4. Disk cleanliness with automatic lifecycle GC for empty and orphan directories.
  * @module dsh-scratch-workspace
@@ -23,13 +24,14 @@ import { setupAutoGc } from './lib/gc.js'
 import { registerIsolationTool } from './lib/tool.js'
 import { registerCommands } from './lib/command.js'
 import { registerWebRoutes } from './lib/web.js'
+import { serviceOf } from './lib/host.js'
 
 export const inject = ['sessionController', 'workspaceRegistry', 'tools', 'commands', 'sessions', 'workingDirectory', 'fs']
 
 async function apply(ctx) {
   const iso = createIsolationState(ctx)
 
-  const unpatchRegistry = patchRegistry(ctx.root?.workspaceRegistry ?? ctx.workspaceRegistry, iso)
+  const unpatchRegistry = patchRegistry(serviceOf(ctx, 'workspaceRegistry'), iso)
   const unpatchCreate = patchSessionCreate(ctx, iso)
   const unpatchWorkingDirectory = patchWorkingDirectory(ctx, iso)
   const unpatchFs = patchFs(ctx, iso)
@@ -54,7 +56,7 @@ async function apply(ctx) {
     if (!isMeaningfulTitle(title)) return
     const sessionId = session?.id
     if (!sessionId) return
-    const reg = ctx.root?.workspaceRegistry ?? ctx.workspaceRegistry
+    const reg = serviceOf(ctx, 'workspaceRegistry')
     await renameSessionDirToTitle(sessionId, title, iso, reg, ctx, session)
   })
 
@@ -65,12 +67,12 @@ async function apply(ctx) {
     }
   }
 
-  const initialWs = ctx.get?.('webServer', false) ?? ctx.root?.get?.('webServer', false) ?? ctx.webServer
+  const initialWs = serviceOf(ctx, 'webServer')
   if (initialWs) {
     setupWeb(initialWs)
   } else if (typeof ctx.inject === 'function') {
     ctx.inject(['webServer'], (innerCtx) => {
-      const ws = innerCtx.get?.('webServer', false) ?? innerCtx.webServer
+      const ws = serviceOf(innerCtx, 'webServer')
       setupWeb(ws)
     })
   }

@@ -28,6 +28,14 @@
 
 ---
 
+### DSH 0.3 兼容与旧会话恢复（v0.2.0）
+
+- **Cordis 4 根上下文**：改用 `ctx[Symbol.for('cordis.root')]`；0.3 中读取 `ctx.root` 会直接抛错并导致插件加载失败。
+- **目录事件按宿主选择**：DSH 0.3 记录 `workspace-root/change`，0.2 及更早记录 `working-directory/change`，插件按 `workingDirectory.host()` 是否存在自动判断。
+- **旧会话自愈**：0.3 不再读取 `working-directory/change`，旧插件会话会退回 `header.cwd`（一个已被改名的目录）并报 `WORKING_DIRECTORY_UNAVAILABLE`。插件按「会话日志记录 → 目录名短 ID → 父会话目录 → 新建目录」顺序找回真实目录，并用当前宿主认识的事件重新记录。
+
+---
+
 ### 快捷指令支持 (Slash Commands)
 
 在任意会话输入框键入 `/` 即可调出本插件命令：
@@ -35,4 +43,3 @@
 - `/scratch enable`：为当前工作区启用隔离（创建 `.dsh-isolate`）。
 - `/scratch disable`：关闭当前工作区隔离。
 - `/scratch gc`：立即回收空闲与孤儿草稿目录。
-
