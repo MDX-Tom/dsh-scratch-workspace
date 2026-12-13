@@ -16,6 +16,8 @@ import {
 } from '../lib/patch.js'
 import { cleanOrphans, shortSessionId } from '../lib/gc.js'
 import { CWD_EVENT, LEGACY_CWD_EVENT } from '../lib/host.js'
+import { interceptOpenInApp, OPEN_IN_APP_OPEN_PATH } from '../lib/web.js'
+import { Readable } from 'node:stream'
 
 async function stage() {
   return await mkdtemp(join(tmpdir(), 'dsh-regression-'))
@@ -686,6 +688,81 @@ test('a created session records its real directory even when the header keeps th
     assert.equal(await h.wd.ensure({ session }), dir)
   } finally {
     h.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('the open-in-app interceptor forwards the authenticated peer', async () => {
+  const root = await stage()
+  try {
+    const titledFolder = join(root, 'session-联网切换与依赖更新-f2c3b89c')
+    await mkdir(titledFolder, { recursive: true })
+    const staleCwd = join(root, 'session-94dd46d5')
+
+    const iso = {
+      sessionPath: () => undefined,
+      roots: () => [root],
+      ownerOf: () => root,
+      rewritePath: p => p,
+      recordSessionPath: () => {},
+      recordRename: () => {},
+    }
+    const sessionId = 'session-f2c3b89c-de5f-4067-8f8a-f6f4d8a442f4'
+    const ctx = { sessions: { list: () => [{ id: sessionId, header: { cwd: staleCwd } }] } }
+
+    // A DSH 0.3 handler: it refuses without an owner peer and reads the body.
+    let seenPeer
+    let parsedBody = null
+    const originalHandler = async (req, res, peer) => {
+      seenPeer = peer
+      if (peer?.principal?.kind !== 'owner') {
+        res.statusCode = 403
+        res.end()
+        return
+      }
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      parsedBody = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      res.statusCode = 200
+      res.end()
+    }
+
+    const routes = new Map()
+    const fakeWebServer = {
+      exact: routes,
+      register(route) {
+        routes.set(route.path, route)
+        return () => routes.delete(route.path)
+      },
+    }
+    fakeWebServer.register({ kind: 'exact', path: OPEN_IN_APP_OPEN_PATH, handler: originalHandler })
+
+    const unpatch = interceptOpenInApp(fakeWebServer, iso, ctx)
+    const handler = fakeWebServer.exact.get(OPEN_IN_APP_OPEN_PATH).handler
+
+    const reqBody = Buffer.from(JSON.stringify({ app: 'finder', path: staleCwd }))
+    const req = Object.assign(Readable.from([reqBody]), {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'content-length': String(reqBody.length),
+      },
+    })
+    const res = { statusCode: 0, end() {} }
+    const peer = { principal: { kind: 'owner' } }
+
+    await handler(req, res, peer)
+
+    // The peer reached the host handler, so it did not refuse the request.
+    assert.equal(seenPeer, peer)
+    assert.equal(res.statusCode, 200)
+    // And the stale path was still rewritten to the directory that exists.
+    assert.ok(parsedBody)
+    assert.equal(parsedBody.app, 'finder')
+    assert.equal(parsedBody.path, titledFolder)
+
+    unpatch()
+  } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
