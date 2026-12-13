@@ -54,7 +54,7 @@ test('cleanOrphans removes empty abandoned session directories older than grace 
   }
 })
 
-test('cleanOrphans removes orphan session directories older than TTL', async () => {
+test('cleanOrphans never deletes an orphan directory that still holds files', async () => {
   const root = await stage()
   try {
     const orphanDir = join(root, 'session-33334444')
@@ -71,8 +71,31 @@ test('cleanOrphans removes orphan session directories older than TTL', async () 
       now: Date.now(),
     })
 
+    // Work products are never reclaimed, whatever the directory's age.
+    assert.equal(cleaned.length, 0)
+    assert.equal(await readFile(join(orphanDir, 'test.txt'), 'utf8'), 'data')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('cleanOrphans removes an empty orphan directory older than the grace period', async () => {
+  const root = await stage()
+  try {
+    const orphanDir = join(root, 'session-33334444')
+    await mkdir(orphanDir)
+
+    const thirtyHoursAgo = (Date.now() - 30 * 60 * 60 * 1000) / 1000
+    await utimes(orphanDir, thirtyHoursAgo, thirtyHoursAgo)
+
+    const cleaned = await cleanOrphans({
+      roots: [root],
+      knownSessionIds: new Set(['session-other']),
+      now: Date.now(),
+    })
+
     assert.equal(cleaned.length, 1)
-    assert.equal(cleaned[0].reason, 'orphan-ttl')
+    assert.equal(cleaned[0].reason, 'empty-abandoned')
   } finally {
     await rm(root, { recursive: true, force: true })
   }
