@@ -131,9 +131,10 @@ dsh plugin --profile desktop add https://github.com/MDX-Tom/dsh-scratch-workspac
 
 插件支持多种灵活的开启与控制方式：
 
-1. **对话内 Slash 命令（推荐）**：
-   在聊天输入框键入 `/scratch` 或 `/isolate` 即可调出交互命令，支持：
-   - `/scratch status`：查看当前工作区隔离状态与草稿目录信息
+1. **对话内 Slash 命令（推荐，新对话与已有对话均可用）**：
+   在聊天输入框（含空白新对话 Hero 页）键入 `/scratch` 或 `/isolate` 即可调出交互命令：
+   - 直接点选 `/scratch` 或敲 `/scratch` 回车：弹出 DSH 原生交互选择框，支持一键查看状态、切换当前工作区隔离或执行清理
+   - `/scratch status`：查看当前工作区隔离状态与草稿目录信息（空白新对话自动在输入框上方弹出回显卡片）
    - `/scratch enable`：为当前工作区开启沙箱隔离（自动写入 `.dsh-isolate` 标记）
    - `/scratch disable`：关闭隔离
    - `/scratch gc`：立即执行磁盘垃圾清理，回收空闲与孤儿会话目录
