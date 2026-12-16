@@ -1,7 +1,7 @@
 {
   "name": "dsh-scratch-workspace",
-  "version": "0.2.2",
-  "description": "DeepSeek Harness 瞬态会话隔离与草稿清理插件 — 顺应官方原生工作区规范的会话沙箱隔离、侧边栏归集与磁盘生命周期自动清理",
+  "version": "0.3.0",
+  "description": "DeepSeek Harness 会话工作目录隔离插件 — 每个新会话使用独立 session-<id> 目录（DSH 默认 workspace-write 权限下即写入边界），会话在侧边栏归属原工作区，并自动回收空的废弃目录",
   "author": "Mi Tom <6468993+MDX-Tom@users.noreply.github.com>",
   "license": "MIT",
   "repository": {
@@ -29,10 +29,13 @@
     "docs",
     "cordis.patch.yml",
     "README.md",
+    "README_EN.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test \"tests/*.test.js\""
+    "test": "node --test \"tests/*.test.js\"",
+    "pack:check": "npm pack --dry-run"
   },
   "engines": {
     "node": ">=22"

@@ -1,7 +1,7 @@
 <h1 align="center">📦 dsh-scratch-workspace</h1>
 
 <p align="center">
-  DeepSeek Harness (DSH) 会话级沙箱隔离与草稿常态洁净插件
+  DeepSeek Harness (DSH) 会话级工作目录隔离与空目录自动清理插件
 </p>
 
 <p align="center">
@@ -16,48 +16,66 @@
 </p>
 
 > [!IMPORTANT]
-> **本插件顺应 DSH 原生架构规范，以永久兼容设计解决即兴会话文件踩踏、侧边栏混乱与磁盘残留痛点。**
+> **本插件为隔离工作区中的每个新会话分配独立的 `session-<id>` 工作目录，让并行会话不再互相覆盖文件，同时保持会话在侧边栏归属原工作区，并自动回收空的废弃目录。**
 >
-> 既保持会话与项目在侧边栏的优雅归集，又为每个即兴会话提供独立的写入沙箱与自动垃圾回收（GC），杜绝版本断层风险。
+> 在 DSH 默认的「工作区写入」（`workspace-write`）权限下，这个工作目录同时就是会话的写入边界（详见[与 DSH 沙箱的关系](#与-dsh-沙箱的关系)）。
 
 ---
 
 ## 插件用途
 
-在 DeepSeek Harness 日常开发中，同时运行多个会话或使用默认工作区即兴提问时，开发者普遍面临以下三大核心痛点：
+在 DeepSeek Harness 中同时运行多个会话、或在默认工作区即兴提问时，常见三类问题：
 
-1. **文件相互踩踏**：原生机制下所有会话共享同一个工作区目录，并行运行的 Agent 会互相覆盖对方产出的代码或临时脚本。
-2. **版本断层红屏**：传统补丁方案（如 `dsh-session-isolation`）强依赖旧版内部私有函数 `sessionPath`，在 DSH 升级到 `0.2.x` 后直接抛错崩溃。
-3. **磁盘垃圾持续蔓延**：即兴会话产生的废弃文件与临时产物长期滞留，缺乏生命周期回收机制。
+1. **文件相互覆盖**：同一工作区的所有会话共享同一个工作目录，并行运行的 Agent 会覆盖彼此产出的代码或临时脚本。
+2. **旧补丁随 DSH 升级失效**：早期方案（如 `dsh-session-isolation`）依赖 DSH 0.1.x 的内部函数 `sessionPath`，升级到 0.2.x 后会报错。
+3. **空目录残留**：每个即兴会话都会留下目录，没有回收机制。
 
 ### 方案对比
 
-| 评估维度 | 原生 DSH 默认机制 | 传统猴子补丁 (`dsh-session-isolation`) | dsh-scratch-workspace (本插件) |
+| 评估维度 | 原生 DSH | 早期补丁 (`dsh-session-isolation`) | dsh-scratch-workspace (本插件) |
 | :--- | :--- | :--- | :--- |
-| **会话写隔离** | 共享工作区根目录，易互相踩踏 | 独立 `session-<id>` 子沙箱 | **独立 `session-<id>` 子沙箱，项目只读安全** |
-| **DSH 版本兼容** | 官方原生 | 强依赖 `sessionPath`，0.2.x 升级即红屏 | **永久兼容：自适应 `candidateMatches` 与 `sessionPath`，防认领冲突** |
-| **侧边栏整洁** | 堆叠在单一工作区 | 易因校验失效退化为 Ungrouped 孤儿项 | **常态整洁：会话严格归集于母工作区树下** |
-| **磁盘生命周期** | 无清理机制，废弃文件永久堆积 | 无有效 GC，废弃目录长期滞留 | **双重 GC：销毁即时释放 + 孤儿与空闲自动回收** |
-| **即兴提问体验** | 污染 `default-workspace` | 需手动放置 `.dsh-isolate` 标记 | **默认工作区自动隔离，即用即走** |
+| **会话工作目录** | 同一工作区共享一个目录 | 独立 `session-<id>` 子目录 | **独立 `session-<id>` 子目录；`workspace-write` 下即写入边界** |
+| **DSH 版本兼容** | — | 依赖 0.1.x 的 `sessionPath` | **兼容层同时适配 `candidateMatches`（0.2+）与 `sessionPath`（0.1）；开发与使用环境为 DSH desktop 0.3.0-rc.1** |
+| **侧边栏** | — | 校验失效时退化为未分组 | **会话归属原工作区** |
+| **磁盘清理** | 无 | 无 | **删除/归档时回收空目录 + 定期回收空的废弃目录；含文件的目录永不删除** |
+| **默认工作区** | 共享目录 | 需手动放置 `.dsh-isolate` | **默认自动隔离，可用 `/scratch disable` 关闭** |
 
 ---
 
 ## 效果一览
 
-- 🚀 **并行开发零干扰**：多个会话同时对同一项目执行重构、分析或测试，产物互不交叉。
-- 🛡️ **无感平滑升级**：不受 DSH 小版本架构调整影响，插件长久稳定运行。
-- 📂 **侧边栏清爽如初**：所有会话紧密附着于所属工作区，消除孤儿会话打扰。
-- 🧹 **磁盘常态零负担**：废弃临时目录自动清理，保持本地环境轻盈纯净。
+- 🚀 **并行会话互不覆盖**：多个会话同时在同一项目中工作，各自的产物落在自己的目录里。
+- 📂 **侧边栏保持归组**：会话仍显示在所属工作区下。
+- 🧹 **空目录自动回收**：没有产生任何文件的废弃会话目录会被清理；有内容的目录只会记录日志，绝不删除。
 
-| 侧边栏原生聚合 (DSH 界面) | 物理沙箱隔离 (Finder 真实目录) |
+| 侧边栏原生聚合 (DSH 界面) | 目录隔离 (Finder 真实目录) |
 | :---: | :---: |
 | <img src="https://raw.githubusercontent.com/MDX-Tom/dsh-scratch-workspace/main/assets/02-sidebar-workspace-grouping.png" width="280" alt="侧边栏工作区归集效果" /> | <img src="https://raw.githubusercontent.com/MDX-Tom/dsh-scratch-workspace/main/assets/01-finder-isolated-folders.png" width="280" alt="Finder 目录隔离效果" /> |
-| **顶层统一归集**：会话在侧边栏完整归属母工作区，拒绝臃肿碎片化，保持工作区清爽 | **底层物理隔离**：每个会话分配专属 `session-<标题>-<ID>` 子目录，改名实时就地同步，产物互不踩踏 |
+| **侧边栏归组**：会话完整归属原工作区 | **目录隔离**：每个会话一个 `session-<标题>-<ID>` 子目录，标题确定后自动改名（可关闭） |
 
-| 交互式斜杠指令 (Slash Command) | ⭐ 即时状态看板与向导 (/scratch) |
+| 交互式斜杠指令 (Slash Command) | 状态卡片 (/scratch) |
 | :---: | :---: |
-| <img src="https://raw.githubusercontent.com/MDX-Tom/dsh-scratch-workspace/main/assets/03-slash-command-menu.png" width="240" alt="斜杠指令菜单" /><br/><br/><img src="https://raw.githubusercontent.com/MDX-Tom/dsh-scratch-workspace/main/assets/04-slash-command-args.png" width="240" alt="子命令提示" /> | <img src="https://raw.githubusercontent.com/MDX-Tom/dsh-scratch-workspace/main/assets/05-scratch-status-card.png" width="580" alt="即时状态看板" /> |
-| **开箱即用的指令交互**：输入 `/scratch` 自动补全，支持 `status`、`enable`、`disable` 与 `gc` | **状态一目了然（核心看板）**：清晰展示母工作区映射、会话沙箱物理路径与快捷运维向导 |
+| <img src="https://raw.githubusercontent.com/MDX-Tom/dsh-scratch-workspace/main/assets/03-slash-command-menu.png" width="240" alt="斜杠指令菜单" /><br/><br/><img src="https://raw.githubusercontent.com/MDX-Tom/dsh-scratch-workspace/main/assets/04-slash-command-args.png" width="240" alt="子命令提示" /> | <img src="https://raw.githubusercontent.com/MDX-Tom/dsh-scratch-workspace/main/assets/05-scratch-status-card.png" width="580" alt="状态卡片" /> |
+| 输入 `/scratch` 自动补全，支持 `status`、`enable`、`disable` 与 `gc` | 显示所属工作区、隔离状态与当前会话目录 |
+
+---
+
+## 与 DSH 沙箱的关系
+
+本插件本身**不拦截**任何文件读写，它做的是把会话的**工作目录**换成独立子目录。是否真正限制写入，由 DSH 自带的沙箱决定。以下内容来自 DSH desktop 0.3.0-rc.1 安装包内置的 `@deepseek-ai/dsh-fs-sandbox`、`@deepseek-ai/dsh-sandbox-policy` 文档和 `@deepseek-ai/dsh-base` 的插件组合：
+
+- DSH 默认组合包含 `dsh-sandbox-policy`（默认模式 `workspace-write`，可用环境变量 `DSH_PERMISSION_MODE` 覆盖）、`dsh-fs-sandbox`（文件工具）和 `dsh-bash-sandbox`（macOS 上用 Seatbelt）。
+- 沙箱的「工作区根」就是**会话的工作目录**（由 working-directory 服务给出），工作目录移动时边界随之移动。
+- 各权限模式下的效果：
+
+| 权限模式 | 写入范围 | 读取 | 本插件的效果 |
+| :--- | :--- | :--- | :--- |
+| `workspace-write`（默认） | 只能写入会话工作目录、平台临时目录（`/tmp`、`os.tmpdir()`）和显式授权的额外可写目录 | 不受限 | **子目录就是写入边界**：母工作区的文件可读但不可写，越界写入返回 `FS_SANDBOX_DENIED`，模型会收到同轮次申请提权的提示 |
+| `read-only` | 不能写入 | 不受限 | 只改变工作目录 |
+| `danger-full-access`（完全访问） | 不限制 | 不受限 | **只改变工作目录**，不提供写入隔离 |
+
+> [!NOTE]
+> DSH 文档说明，文件沙箱是「可信代码对模型路径做的策略检查，而非内核边界」；进程的内核级隔离由 bash 沙箱负责。另外，用户一旦批准提权，单次调用可以写到工作目录之外。
 
 ---
 
@@ -65,33 +83,32 @@
 
 ```mermaid
 flowchart LR
-    Create["新建会话"] --> Check{"是否隔离?"}
+    Create["新建会话"] --> Check{"工作区是否隔离?"}
     Check -- 否 --> Native["原生创建流程"]
-    Check -- 是 --> Alloc["分配专属子沙箱<br/>session-xxx"]
-    Alloc --> Safe["微秒重定向 & 防冲突<br/>解绑 blank cwd"] --> Compat["双轨索引拦截<br/>挂靠母工作区"]
-    Compat --> Ready["沙箱安全写入<br/>侧边栏原生聚合"] -. 守护 .-> GC["常态生命周期 GC<br/>空闲清理 & 销毁即释"]
+    Check -- 是 --> Alloc["分配 session-xxx 子目录"]
+    Alloc --> Redirect["创建期间临时重定向工作区路径<br/>(同一工作区串行)"] --> Compat["注册表适配<br/>会话归属原工作区"]
+    Compat --> Ready["会话在子目录中工作"] -. 删除/归档/定期 .-> GC["回收空目录"]
 ```
 
-### 核心方法与实现机制
+### 核心机制
 
-1. **物理级写沙箱与项目只读保护**：
-   在隔离工作区中为新会话动态创建 `session-<shortId>` 子目录，并重定向会话的写入边界。所有文件写入均收敛于该子目录，项目既有代码和文件对会话只读可用。
-2. **双轨版本自适应（永久兼容）**：
-   - 适配 DSH `0.2.x+`：包裹 `candidateMatches(id, path)`，将沙箱路径映射至母工作区。
-   - 兼容 DSH `0.1.x`：保留对 `sessionPath(id)` 与 `rememberSessionPath(id, path)` 的安全适配。
-   - 彻底防范 `ApiSessionCwdConflict`：当客户端复用带有历史根路径的空白会话时，自动解除路径认领绑定，平滑分配新会话标识。
-3. **磁盘常态化垃圾回收引擎 (Lifecycle GC)**：
-   - **实时释放**：监听会话删除事件，实时删除对应的沙箱目录。
-   - **空闲回收**：对创建后超过 5 分钟且无实际文件产出的空沙箱进行静默清理（活会话目录永不回收）。
-   - **TTL 孤儿扫描**：后台每 30 分钟轮巡检测已无活动会话对应且超过 24 小时的孤儿目录。
-4. **目录归属保护与自愈（v0.1.5）**：
-   - 每个沙箱目录在内存中绑定唯一属主会话；标题改名、路径改写、GC 与归档清理全部先校验归属，**绝不移动或删除其它会话的目录**。
-   - 子代理（subagent）继续继承父会话目录（保持 DSH 原生可见性），但其标题事件不再改写父目录；父目录改名后子代理自动跟随。
-   - 工作目录缺失时（外部删除、改名竞态、GC 竞态）自动重建，无法重建时回退宿主自愈或按自身短 ID 找回目录，工具不会再拿到不存在的目录（消除 `spawn bash ENOENT`）。
-5. **DSH 0.3 兼容与旧会话恢复（v0.2.0）**：
-   - 适配 Cordis 4：根上下文改用 `ctx[Symbol.for('cordis.root')]`（`ctx.root` 在 0.3 中读取即抛错，插件会加载失败）。
-   - 目录变更事件按宿主能力选择：DSH 0.3 记录 `workspace-root/change`，0.2 及更早记录 `working-directory/change`。
-   - 旧会话自愈：0.3 不再读取 `working-directory/change`，插件会从会话日志、目录名短 ID 或父会话目录找回真实目录，并用当前宿主认识的事件重新记录，恢复 `WORKING_DIRECTORY_UNAVAILABLE`。
+1. **会话工作目录**：在隔离工作区中为新会话创建 `session-<shortId>` 子目录，并让 working-directory 服务把它作为会话目录。
+2. **注册表适配**：
+   - DSH 0.2+：包装 `candidateMatches(id, path)`，把子目录映射回原工作区。
+   - DSH 0.1：适配 `sessionPath(id)` 与 `rememberSessionPath(id, path)`。
+   - 空白会话复用时如遇 `ApiSessionCwdConflict`，改为生成新的会话 ID。
+3. **磁盘清理**：
+   - **删除/归档时**：只回收该会话**为空**的 `session-…` 目录，且该目录必须严格位于隔离工作区内部；工作区根目录本身永远不会被删除。
+   - **定期（启动 10 秒后，之后每 30 分钟）**：回收超过 5 分钟宽限期的空目录；含文件的孤儿目录（超过 24 小时）只记录 warn 日志，**不删除**。
+   - **改名残留合并**：标题改名后旧路径如被重新创建，其内容会合并进新目录；同名文件以 `.conflict-<时间戳>` 名并存，**绝不覆盖或丢弃**，旧目录只有真正清空后才会删除。
+4. **目录归属保护**：每个会话目录在内存中只绑定一个属主会话；标题改名、路径改写、GC 与归档清理都会先校验归属，不会移动或删除其他会话的目录。子代理继承父会话目录，但不能改名或删除它。
+5. **DSH 0.3 兼容与旧会话恢复**：
+   - 使用 `ctx[Symbol.for('cordis.root')]` 解析根上下文（0.3 中读取 `ctx.root` 会抛错）。
+   - 按宿主能力选择目录事件：0.3 记录 `workspace-root/change`，更早版本记录 `working-directory/change`。
+   - 旧会话按「会话日志 → 目录名短 ID → 父会话目录 → 新建目录」顺序找回目录。
+
+> [!WARNING]
+> **已知限制**：插件依赖 DSH 的多个内部结构（`workspaceRegistry` 实体的 `host`、`workspace.record`、`webServer.exact` 等）。创建会话的瞬间会临时改写 Workspace 实体的 `path`（同一工作区内串行，结束后校验并修复），其他读者在这个窗口期内可能读到子目录路径。DSH 大版本升级后请先关注插件的兼容更新。
 
 ---
 
@@ -101,11 +118,17 @@ flowchart LR
 
 ```bash
 dsh plugin add dsh-scratch-workspace
-# 或者通过 npm / pnpm
+# 或者通过 pnpm
 pnpm add dsh-scratch-workspace
 ```
 
-### 方式二：从本地安装（开发调试）
+### 方式二：通过 Git URL 安装
+
+```bash
+dsh plugin --profile desktop add https://github.com/MDX-Tom/dsh-scratch-workspace.git
+```
+
+### 方式三：从本地源码链接安装（开发调试）
 
 在 DeepSeek Harness 所在配置 Profile 中添加本插件依赖（例如 `~/.dsh/profiles/desktop`）：
 
@@ -119,47 +142,54 @@ pnpm add "link:/path/to/dsh-scratch-workspace"
 # 3. 重启 DeepSeek Harness
 ```
 
-### 方式二：通过 Git URL 安装
+### 配置项
 
-```bash
-dsh plugin --profile desktop add https://github.com/MDX-Tom/dsh-scratch-workspace.git
+在 Profile 的 `cordis.patch.yml` 中可以为插件传入配置：
+
+```yaml
+- id: scratch-workspace
+  name: dsh-scratch-workspace
+  config:
+    renameByTitle: false   # 默认 true：会话获得标题后把目录改名为 session-<标题>-<ID>
 ```
+
+> [!TIP]
+> 标题改名会移动**正在运行**的会话目录（插件会同步工作目录并合并改名期间写入旧路径的文件）。如果你的工作流对绝对路径敏感，建议设为 `false`。
 
 ---
 
 ## 开启与控制隔离
 
-插件支持多种灵活的开启与控制方式：
-
-1. **对话内 Slash 命令（推荐，新对话与已有对话均可用）**：
-   在聊天输入框（含空白新对话 Hero 页）键入 `/scratch` 或 `/isolate` 即可调出交互命令：
-   - 直接点选 `/scratch` 或敲 `/scratch` 回车：弹出 DSH 原生交互选择框，支持一键查看状态、切换当前工作区隔离或执行清理
-   - `/scratch status`：查看当前工作区隔离状态与草稿目录信息（空白新对话自动在输入框上方弹出回显卡片）
-   - `/scratch enable`：为当前工作区开启沙箱隔离（自动写入 `.dsh-isolate` 标记）
-   - `/scratch disable`：关闭隔离
-   - `/scratch gc`：立即执行磁盘垃圾清理，回收空闲与孤儿会话目录
-2. **目录标记文件 (`.dsh-isolate`) 与免配置自启**：
-   - **自定义工程/普通工作区**：在根目录下放置 `.dsh-isolate` 标记文件作为持久化依据，设置随目录与代码仓库移动。
-   - **默认工作区 (`default-workspace`)**：内置免配置自启，开箱即用，无需手动放置或生成标记文件。
-3. **Agent 智能调用 (LLM Tool)**：
-   模型可自动调用 `session_isolation` 工具查看或切换隔离状态：
-   - `action: "enable"`：为当前工作区开启隔离
-   - `action: "disable"`：关闭隔离
-   - `action: "status"`：查看当前目录隔离状态
-   - `action: "gc"`：立即执行磁盘垃圾清理
-4. **插件详情与配置说明**：
-   在 DSH 侧边栏点击 **「插件」** → 选择 **dsh-scratch-workspace** 即可查看插件行为与自动清理机制摘要。
+1. **对话内 Slash 命令（新对话与已有对话均可用）**：
+   在聊天输入框（含空白新对话 Hero 页）键入 `/scratch` 或别名 `/isolate`：
+   - 直接点选 `/scratch` 或敲 `/scratch` 回车：弹出选择框，可查看状态、切换**当前**工作区隔离或执行清理（无法识别当前工作区时只列出全部工作区，不会猜测）
+   - `/scratch status`：查看所属工作区、隔离状态与当前会话目录（空白新对话会在输入框上方显示回显卡片）
+   - `/scratch enable`：为当前工作区开启隔离（写入 `.dsh-isolate` 标记；目录必须已存在）
+   - `/scratch disable`：关闭隔离。默认工作区会写入 `.dsh-isolate-off` 来关闭自动隔离
+   - `/scratch gc`：立即回收空的废弃会话目录
+2. **目录标记文件**：
+   - **普通工作区**：根目录下的 `.dsh-isolate` 文件即开关，随目录与代码仓库移动。
+   - **默认工作区 (`default-workspace`)**：无需标记即自动隔离；存在 `.dsh-isolate-off` 时关闭。
+3. **Agent 工具 (`session_isolation`)**：
+   - `action: "status"`：查看目录隔离状态（默认工作区的自动隔离也会如实报告）
+   - `action: "enable"` / `"disable"`：**只接受已注册的工作区目录**，不会创建任何目录
+   - `action: "list"`：列出已隔离目录
+   - `action: "gc"`：回收空的废弃会话目录
+   - 相对路径按调用会话的工作目录解析
+4. **设置页**：**设置 → 插件 → 工作区隔离与清理**，可逐个工作区开关隔离并手动清理（窗口重新获得焦点时刷新，不轮询）。
 
 ---
 
 ## 运行自动化测试
 
-本插件内置轻量单元测试，完全基于 Node.js 原生 test runner：
+本插件使用 Node.js 原生 `node:test`，零第三方依赖：
 
 ```bash
-cd "dsh-scratch-workspace"
-node --test "tests/*.test.js"
+cd dsh-scratch-workspace
+npm test
 ```
+
+版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ---
 

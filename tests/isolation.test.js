@@ -221,7 +221,7 @@ test('allocateSessionDir reuses empty draft directory instead of adding -2', asy
 test('patchRegistry archiveSession removes empty session directory', async () => {
   const root = await stage()
   try {
-    const sessionDir = join(root, 'session-empty01')
+    const sessionDir = join(root, 'session-e3f7a901')
     await mkdir(sessionDir)
 
     let archived = null
@@ -476,6 +476,7 @@ test('archiveSession cleans empty session directory even when not tracked in iso
     const iso = {
       sessionPath: () => undefined, // not in memory
       roots: () => [root],
+      ownerOf: p => (p?.startsWith(root) ? root : undefined),
       forgetSession: () => {},
     }
 

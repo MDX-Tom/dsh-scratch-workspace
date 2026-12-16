@@ -1,9 +1,9 @@
 {
-  "name": "Ephemeral Scratch Workspace & Session Isolation",
-  "description": "Per-session sandbox working directories, permanent version compatibility, sidebar grouping, and automatic disk GC for DeepSeek Harness (DSH).",
+  "name": "Scratch Workspace & Session Isolation",
+  "description": "Per-session working directories for DeepSeek Harness: every new session works in its own session-<id> folder (the write boundary under DSH's default workspace-write preset), sessions stay grouped under their workspace, and empty abandoned folders are cleaned up.",
   "meta": {
-    "title": "Ephemeral Scratch Workspace",
-    "description": "Per-session sandbox working directories, permanent version compatibility, sidebar grouping, and automatic disk GC for DeepSeek Harness (DSH).",
-    "detail": "docs/DETAIL.zh.md"
+    "title": "Scratch Workspace (dsh-scratch-workspace)",
+    "description": "Per-session working directories for DeepSeek Harness: every new session works in its own session-<id> folder (the write boundary under DSH's default workspace-write preset), sessions stay grouped under their workspace, and empty abandoned folders are cleaned up.",
+    "detail": "docs/DETAIL.en.md"
   }
 }

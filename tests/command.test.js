@@ -19,6 +19,7 @@ test('registerCommands registers /scratch and /isolate and executes commands', a
 
   let cleaned = false
   let isolatedSet = false
+  let isolatedOnDisk = true
 
   const mockIso = {
     roots: () => ['/workspace/mock'],
@@ -33,8 +34,10 @@ test('registerCommands registers /scratch and /isolate and executes commands', a
       cleaned = true
       return { scannedCount: 3, cleanedCount: 2 }
     },
+    isIsolatedPath: async (path) => path === '/workspace/mock' && isolatedOnDisk,
     setIsolatedPath: async (_path, enabled) => {
       isolatedSet = enabled
+      isolatedOnDisk = enabled
       return { isolates: enabled }
     },
   }
@@ -72,7 +75,8 @@ test('registerCommands registers /scratch and /isolate and executes commands', a
   })
   assert.equal(gcRes.kind, 'success')
   assert.equal(cleaned, true)
-  assert.match(gcRes.text, /磁盘常态清理完成/)
+  assert.match(gcRes.text, /磁盘清理完成/)
+  assert.match(gcRes.text, /含文件的目录不会被删除/)
 
   // Test enable
   const enableRes = await scratch.handler({
