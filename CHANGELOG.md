@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-28
+
+### Changed — DSH 0.4 compatibility
+- Read Workspace directories from the immutable environment record (`environments.get(defaultEnvironmentId).resources[0].path`, falling back to `mainDirectory()`); `Workspace.path` no longer exists in DSH 0.4. Scanning, slash commands, the `session_isolation` tool, HTTP snapshots and the popup picker now resolve paths from the environment model (with legacy `path` fallbacks kept only for old hosts/fixtures).
+- Session creation on DSH 0.4 uses the public `cwd` branch (`sessionController.create({ cwd, sessionId, ... })`, no `workspaceId`) and then attaches the created Session to its Workspace by id with `workspace.attachSession()`. This avoids the previous process-wide `mainDirectory` override: environment records, Workspace feed/baseline paths, concurrent toggles and unrelated host readers never observe a session directory as the Workspace root. The legacy 0.3 entity `path`/`record` redirect remains only as a fallback for hosts without an environment store.
+- Registry cleanup hooks now cover DSH 0.4's `archiveSession`, `archiveAllSessions` and `deleteSession` methods (instance and prototype), while keeping the legacy membership-index adapters inert on 0.4.
+- `workingDirectory.set` forwards the fourth `host` argument (execution host selection) and drops an old isolated-path mapping when the Host explicitly moves the Session elsewhere.
+- Scans carry a redirect generation; an overlapping redirect window invalidates the snapshot, and `endRedirect()` schedules an authoritative rescan. Roots therefore never come from a transiently redirected directory.
+- Isolation state is now structured as `markerWritten` / `effective` / `verified` plus `hookReady`. A root is marked verified only after a real isolated Session creation is confirmed through `workingDirectory.get` or the header cwd and the Workspace attachment. Setup commands/tool/settings/popup wording distinguishes marker-written, effective-awaiting-verification and verified states; slash commands no longer report success from the disk marker alone.
+- `web.js` snapshots report effective/verified state, exclude archived Sessions from `sessionCount`, and HTTP toggle responses include the target's truthful state fields.
+- Former isolating roots stay remembered while they still own tracked session directories after the user edits a Workspace environment, so title renames and empty-directory cleanup keep working and GC includes those roots until their last tracked Session is gone.
+- Settings page registers into the DSH 0.4 `plugins.row.config` slot under `dsh-scratch-workspace#scratch-workspace`; the removed `settings.plugins.tab` slot is no longer used.
+- Declared `engines.dsh: ^0.4.0-rc.1`.
+- Added DSH 0.4 regression tests for environment directory resolution, cwd-based isolated session creation with Workspace attach and feed-path safety, concurrent toggle during create, redirect-generation scans, retired-root ownership/cleanup, lifecycle cleanup and execution-host forwarding.
+
 ## [0.3.0] - 2026-12-16
 
 ### Fixed — data safety
@@ -55,6 +70,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Initial implementation: per-session directories, registry compatibility, slash commands, archive cleanup and title-based renames.
 
 [Unreleased]: https://github.com/MDX-Tom/dsh-scratch-workspace/compare/v0.3.0...HEAD
+[0.4.0]: https://github.com/MDX-Tom/dsh-scratch-workspace/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/MDX-Tom/dsh-scratch-workspace/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/MDX-Tom/dsh-scratch-workspace/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/MDX-Tom/dsh-scratch-workspace/compare/v0.2.0...v0.2.1

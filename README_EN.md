@@ -33,7 +33,7 @@ When several sessions run at once, or when you ask quick questions in the defaul
 | | Native DSH | Earlier patch (`dsh-session-isolation`) | dsh-scratch-workspace |
 | :--- | :--- | :--- | :--- |
 | **Session directory** | Shared per workspace | Own `session-<id>` folder | **Own `session-<id>` folder; the write boundary under `workspace-write`** |
-| **DSH compatibility** | — | Needs 0.1.x `sessionPath` | **Adapts `candidateMatches` (0.2+) and `sessionPath` (0.1); developed and used on DSH desktop 0.3.0-rc.1** |
+| **DSH compatibility** | — | Needs 0.1.x `sessionPath` | **Adaptation and verification target is DSH desktop 0.4.0-rc.1 (environment model); legacy `candidateMatches` / `sessionPath` fallbacks remain but are unsupported and not regression-tested** |
 | **Sidebar** | — | Can fall back to "ungrouped" | **Sessions stay under their workspace** |
 | **Disk cleanup** | None | None | **Empty folders reclaimed on delete/archive and periodically; folders with files are never deleted** |
 | **Default workspace** | Shared | Needs a manual `.dsh-isolate` | **Isolated automatically; `/scratch disable` turns it off** |
@@ -42,7 +42,7 @@ When several sessions run at once, or when you ask quick questions in the defaul
 
 ## Relationship to the DSH Sandbox
 
-The plugin does **not** intercept file access itself; it changes the session's **working directory**. Whether writes are actually confined is decided by DSH's own sandbox. The following comes from the documentation of `@deepseek-ai/dsh-fs-sandbox` and `@deepseek-ai/dsh-sandbox-policy` and the `@deepseek-ai/dsh-base` composition shipped with DSH desktop 0.3.0-rc.1:
+The plugin does **not** intercept file access itself; it changes the session's **working directory**. Whether writes are actually confined is decided by DSH's own sandbox. The following is based on `@deepseek-ai/dsh-fs-sandbox`, `@deepseek-ai/dsh-sandbox-policy` and the `@deepseek-ai/dsh-base` composition shipped with DSH desktop 0.4.0-rc.1:
 
 - The default composition loads `dsh-sandbox-policy` (default mode `workspace-write`, overridable with `DSH_PERMISSION_MODE`), `dsh-fs-sandbox` for file tools and `dsh-bash-sandbox` (Seatbelt on macOS).
 - The sandbox "workspace root" **is the session working directory** reported by the working-directory service; it moves when the directory moves.
@@ -60,17 +60,18 @@ The plugin does **not** intercept file access itself; it changes the session's *
 
 ## How It Works
 
-1. **Session directory**: a `session-<shortId>` folder is created for each new session in an isolating workspace and handed to the working-directory service.
-2. **Registry adapter**: wraps `candidateMatches` (0.2+) or `sessionPath` / `rememberSessionPath` (0.1) so session folders map back to their workspace. A blank-session reuse that hits `ApiSessionCwdConflict` mints a fresh session id.
+1. **Session directory**: a `session-<shortId>` folder is created for each new session in an isolating workspace. On DSH 0.4 the hook creates the Session through the public `cwd` branch (`sessionController.create({ cwd, sessionId, ... })`, no `workspaceId`) and then calls `workspace.attachSession(sessionId)` to attach it to the Workspace by id. It never overrides `environments.mainDirectory()`, redirects Workspace paths or rewrites the durable environment record. A blank-session reuse that hits a directory conflict mints a fresh session id.
+2. **Registry adapter**: DSH 0.4 accounts sessions by id rather than by directory; `archiveSession`, `archiveAllSessions` and `deleteSession` are wrapped to reclaim empty session folders. Legacy `candidateMatches` (0.2–0.3) and `sessionPath` / `rememberSessionPath` (0.1) fallbacks remain.
 3. **Cleanup**:
    - **On delete/archive**: only that session's **empty** `session-…` folder strictly inside an isolating workspace is removed. A workspace root is never removed.
    - **Periodically** (10 s after start, then every 30 min): empty folders older than a 5-minute grace period are removed; orphan folders with files (older than 24 h) are only logged, **never deleted**.
    - **Rename leftovers**: if a tool re-creates the old path after a title rename, its contents are merged into the new folder. Clashing names are kept side by side as `.conflict-<timestamp>`; nothing is overwritten or dropped, and the old folder is removed only once empty.
 4. **Ownership guard**: each session folder has exactly one owner session in memory; renames, path rewrites, GC and archive cleanup check ownership first.
-5. **DSH 0.3**: uses `ctx[Symbol.for('cordis.root')]`, records `workspace-root/change` (or `working-directory/change` on older hosts) and recovers directories of sessions created before 0.3.
+5. **DSH compatibility**: reads the main directory from the immutable environment record `workspaceRegistry.environments.get(defaultEnvironmentId).resources[0].path` with `mainDirectory()` fallback (0.4 removed `Workspace.path`), uses `ctx[Symbol.for('cordis.root')]`, records `workspace-root/change` (or `working-directory/change` on older hosts) and recovers legacy session directories.
+6. **Truthful state**: the settings page and commands distinguish "marker written", "effective (awaiting new-session verification)" and "enabled + verified". A root is marked verified only when the plugin hooks are ready, the root is scanned, and a real isolated Session creation is confirmed through `workingDirectory.get`/header cwd. Slash commands no longer report success based on the disk marker alone.
 
 > [!WARNING]
-> **Known limitation**: the plugin relies on several DSH internals (`workspaceRegistry` entity `host`, `workspace.record`, `webServer.exact`). While a session is created, the Workspace entity's `path` is redirected for a moment (serialized per workspace, verified and repaired afterwards); other readers can observe the session folder during that window.
+> **Known limitation**: the plugin relies on several DSH internal/semi-public structures (`workspaceRegistry.environments`, registry lifecycle methods, the `sessionController.create` `cwd` branch, `webServer.exact`, etc.). DSH 0.4 no longer overrides environment/Workspace paths, but the implementation may still need work after a major DSH release. The legacy 0.1–0.3 fallback paths remain unsupported and untested. `scan()` uses a redirect generation guard and rescans when the window ends; if external host code mutates the registry without a visible `domain/changed`, state may wait for the next scan/refresh.
 
 ---
 
@@ -115,7 +116,7 @@ In the profile's `cordis.patch.yml`:
   - `/scratch status` · `/scratch enable` (writes `.dsh-isolate`; the directory must exist) · `/scratch disable` (writes `.dsh-isolate-off` for the default workspace) · `/scratch gc`
 - **Marker files**: `.dsh-isolate` turns isolation on for a directory; the default workspace is isolated unless it contains `.dsh-isolate-off`.
 - **Agent tool `session_isolation`**: `status`, `list`, `enable`, `disable`, `gc`. `enable`/`disable` only accept registered workspace directories and never create directories; relative paths resolve against the calling session's directory.
-- **Settings → Plugins → 工作区隔离与清理**: per-workspace toggles and manual GC (refreshes when the window regains focus; no polling).
+- **Settings → Plugins → 工作区隔离与清理**: the row configuration page (DSH 0.4's `plugins.row.config` entry) with per-workspace toggles and manual GC (refreshes when the window regains focus; no polling).
 
 ## Testing
 

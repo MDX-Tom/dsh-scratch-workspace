@@ -6,8 +6,9 @@
  *    Under DSH's default `workspace-write` permission preset that directory is
  *    also the session's write boundary, because DSH's file and shell sandboxes
  *    confine writes to the session working directory.
- * 2. A compatibility layer for DSH 0.1.x–0.3.x host internals (Cordis 4 root
- *    context, `workspace-root/change` directory events). Developed and used on DSH desktop 0.3.0-rc.1.
+ * 2. A compatibility layer for DSH 0.4 host internals (environment directories,
+ *    session lifecycle by id) with 0.1.x–0.3.x fallbacks retained but not
+ *    regression-tested. Targets DSH desktop 0.4.0-rc.1.
  * 3. Sidebar grouping of session directories under their parent Workspace.
  * 4. Lifecycle GC that removes *empty* abandoned session directories.
  *

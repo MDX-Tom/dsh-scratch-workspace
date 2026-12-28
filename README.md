@@ -35,7 +35,7 @@
 | 评估维度 | 原生 DSH | 早期补丁 (`dsh-session-isolation`) | dsh-scratch-workspace (本插件) |
 | :--- | :--- | :--- | :--- |
 | **会话工作目录** | 同一工作区共享一个目录 | 独立 `session-<id>` 子目录 | **独立 `session-<id>` 子目录；`workspace-write` 下即写入边界** |
-| **DSH 版本兼容** | — | 依赖 0.1.x 的 `sessionPath` | **兼容层同时适配 `candidateMatches`（0.2+）与 `sessionPath`（0.1）；开发与使用环境为 DSH desktop 0.3.0-rc.1** |
+| **DSH 版本兼容** | — | 依赖 0.1.x 的 `sessionPath` | **适配与验证目标为 DSH desktop 0.4.0-rc.1（environment 目录模型）；旧版 `candidateMatches` / `sessionPath` 回退保留但不受支持、未回归验证** |
 | **侧边栏** | — | 校验失效时退化为未分组 | **会话归属原工作区** |
 | **磁盘清理** | 无 | 无 | **删除/归档时回收空目录 + 定期回收空的废弃目录；含文件的目录永不删除** |
 | **默认工作区** | 共享目录 | 需手动放置 `.dsh-isolate` | **默认自动隔离，可用 `/scratch disable` 关闭** |
@@ -62,7 +62,7 @@
 
 ## 与 DSH 沙箱的关系
 
-本插件本身**不拦截**任何文件读写，它做的是把会话的**工作目录**换成独立子目录。是否真正限制写入，由 DSH 自带的沙箱决定。以下内容来自 DSH desktop 0.3.0-rc.1 安装包内置的 `@deepseek-ai/dsh-fs-sandbox`、`@deepseek-ai/dsh-sandbox-policy` 文档和 `@deepseek-ai/dsh-base` 的插件组合：
+本插件本身**不拦截**任何文件读写，它做的是把会话的**工作目录**换成独立子目录。是否真正限制写入，由 DSH 自带的沙箱决定。以下内容基于 DSH 0.4.0-rc.1 安装包内置的 `@deepseek-ai/dsh-fs-sandbox`、`@deepseek-ai/dsh-sandbox-policy` 和 `@deepseek-ai/dsh-base` 组合：
 
 - DSH 默认组合包含 `dsh-sandbox-policy`（默认模式 `workspace-write`，可用环境变量 `DSH_PERMISSION_MODE` 覆盖）、`dsh-fs-sandbox`（文件工具）和 `dsh-bash-sandbox`（macOS 上用 Seatbelt）。
 - 沙箱的「工作区根」就是**会话的工作目录**（由 working-directory 服务给出），工作目录移动时边界随之移动。
@@ -86,29 +86,30 @@ flowchart LR
     Create["新建会话"] --> Check{"工作区是否隔离?"}
     Check -- 否 --> Native["原生创建流程"]
     Check -- 是 --> Alloc["分配 session-xxx 子目录"]
-    Alloc --> Redirect["创建期间临时重定向工作区路径<br/>(同一工作区串行)"] --> Compat["注册表适配<br/>会话归属原工作区"]
+    Alloc --> Redirect["以 cwd 创建会话后按 id attach<br/>(不覆盖 environment / Workspace 路径)"] --> Compat["注册表适配<br/>会话归属原工作区"]
     Compat --> Ready["会话在子目录中工作"] -. 删除/归档/定期 .-> GC["回收空目录"]
 ```
 
 ### 核心机制
 
-1. **会话工作目录**：在隔离工作区中为新会话创建 `session-<shortId>` 子目录，并让 working-directory 服务把它作为会话目录。
+1. **会话工作目录**：在隔离工作区中为新会话创建 `session-<shortId>` 子目录。DSH 0.4 下通过公开的 `cwd` 分支创建会话（`sessionController.create({ cwd, sessionId, ... })`，不传 `workspaceId`），随后调用 `workspace.attachSession(sessionId)` 按 id 归属到原工作区；全程不覆盖 `environments.mainDirectory()`、不改写 Workspace 路径或持久化 environment 记录。空白会话复用时如遇目录冲突，改为生成新的会话 ID。
 2. **注册表适配**：
-   - DSH 0.2+：包装 `candidateMatches(id, path)`，把子目录映射回原工作区。
-   - DSH 0.1：适配 `sessionPath(id)` 与 `rememberSessionPath(id, path)`。
-   - 空白会话复用时如遇 `ApiSessionCwdConflict`，改为生成新的会话 ID。
+   - DSH 0.4：会话归属按 id 记录，不再依赖目录索引；包装 `archiveSession`、`archiveAllSessions`、`deleteSession`，在归档/删除后回收空会话目录。
+   - DSH 0.2–0.3：保留 `candidateMatches(id, path)` 目录映射回退；DSH 0.1 的 `sessionPath(id)` / `rememberSessionPath(id, path)` 回退同样保留。
 3. **磁盘清理**：
    - **删除/归档时**：只回收该会话**为空**的 `session-…` 目录，且该目录必须严格位于隔离工作区内部；工作区根目录本身永远不会被删除。
    - **定期（启动 10 秒后，之后每 30 分钟）**：回收超过 5 分钟宽限期的空目录；含文件的孤儿目录（超过 24 小时）只记录 warn 日志，**不删除**。
    - **改名残留合并**：标题改名后旧路径如被重新创建，其内容会合并进新目录；同名文件以 `.conflict-<时间戳>` 名并存，**绝不覆盖或丢弃**，旧目录只有真正清空后才会删除。
 4. **目录归属保护**：每个会话目录在内存中只绑定一个属主会话；标题改名、路径改写、GC 与归档清理都会先校验归属，不会移动或删除其他会话的目录。子代理继承父会话目录，但不能改名或删除它。
-5. **DSH 0.3 兼容与旧会话恢复**：
-   - 使用 `ctx[Symbol.for('cordis.root')]` 解析根上下文（0.3 中读取 `ctx.root` 会抛错）。
-   - 按宿主能力选择目录事件：0.3 记录 `workspace-root/change`，更早版本记录 `working-directory/change`。
+5. **DSH 兼容与旧会话恢复**：
+   - 通过工作区默认环境的不可变记录读取主目录：`workspaceRegistry.environments.get(defaultEnvironmentId).resources[0].path`，回退到 `mainDirectory()`（0.4 已移除 `Workspace.path`）。
+   - 使用 `ctx[Symbol.for('cordis.root')]` 解析根上下文（Cordis 4 中读取 `ctx.root` 会抛错）。
+   - 按宿主能力选择目录事件：0.3+ 记录 `workspace-root/change`，更早版本记录 `working-directory/change`。
    - 旧会话按「会话日志 → 目录名短 ID → 父会话目录 → 新建目录」顺序找回目录。
+6. **有效状态与文案**：设置页/命令区分“已写入标记”“已启用（等待新会话验证）”“已开启·已验证”。只有插件 hook 就绪、roots 命中且最近一次隔离会话创建经实际 `workingDirectory.get`/header cwd 校验通过，才把工作区记为“已验证”；slash 命令不再仅凭磁盘 marker 报成功。
 
 > [!WARNING]
-> **已知限制**：插件依赖 DSH 的多个内部结构（`workspaceRegistry` 实体的 `host`、`workspace.record`、`webServer.exact` 等）。创建会话的瞬间会临时改写 Workspace 实体的 `path`（同一工作区内串行，结束后校验并修复），其他读者在这个窗口期内可能读到子目录路径。DSH 大版本升级后请先关注插件的兼容更新。
+> **已知限制**：插件依赖 DSH 的多个内部/半公开结构（`workspaceRegistry.environments`、会话生命周期方法、`sessionController.create` 的 `cwd` 分支、`webServer.exact` 等）。0.4 下不再覆盖 environment/Workspace 路径，但实现仍可能随 DSH 大版本升级而需要调整；旧版（0.1–0.3）回退路径保留但不受支持且未回归验证。`scan()` 在 redirect 窗口内有代际校验，窗口结束后会重扫；若宿主外部直接改写注册表而不触发本插件可见的 `domain/changed`，状态可能延迟到下次扫描/刷新。
 
 ---
 
@@ -176,7 +177,7 @@ pnpm add "link:/path/to/dsh-scratch-workspace"
    - `action: "list"`：列出已隔离目录
    - `action: "gc"`：回收空的废弃会话目录
    - 相对路径按调用会话的工作目录解析
-4. **设置页**：**设置 → 插件 → 工作区隔离与清理**，可逐个工作区开关隔离并手动清理（窗口重新获得焦点时刷新，不轮询）。
+4. **设置页**：**设置 → 插件 → 工作区隔离与清理** 对应插件行的配置页（DSH 0.4 的 `plugins.row.config` 入口），可逐个工作区开关隔离并手动清理（窗口重新获得焦点时刷新，不轮询）。
 
 ---
 

@@ -61,7 +61,7 @@ test('registerCommands registers /scratch and /isolate and executes commands', a
   })
   assert.equal(statusRes.kind, 'success')
   assert.match(statusRes.text, /工作区隔离状态/)
-  assert.match(statusRes.text, /已开启/)
+  assert.match(statusRes.text, /已启用/)
 
   // Test gc
   const gcRes = await scratch.handler({
@@ -179,8 +179,9 @@ test('client.js decorates /scratch & /isolate with popupSelect and shows Hero fe
     slots: {
       inject(_name, fn) { return fn() },
       register(meta, component) {
-        slots.set(meta.id, { meta, component })
-        return () => { slots.delete(meta.id) }
+        const key = meta.id ?? meta.key
+        slots.set(key, { meta, component })
+        return () => { slots.delete(key) }
       },
     },
     get(name) {
@@ -221,6 +222,10 @@ test('client.js decorates /scratch & /isolate with popupSelect and shows Hero fe
   assert.ok(decorations.has('scratch'))
   assert.ok(decorations.has('isolate'))
   assert.equal(decorations.get('scratch').ui.kind, 'popupSelect')
+  assert.equal(slots.get('dsh-scratch-workspace#scratch-workspace')?.meta.name, 'plugins.row.config')
+  const rowConfig = slots.get('dsh-scratch-workspace#scratch-workspace')
+  assert.equal(rowConfig.component({ view: 'summary' }), null)
+  assert.ok(rowConfig.component({ view: 'page' }))
   assert.ok(slots.has('scratch-workspace-feedback'))
 
   const options = await decorations.get('scratch').ui.options({ sessionId: 'blank-sess' })

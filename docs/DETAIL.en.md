@@ -4,7 +4,7 @@
 
 - **Session directory**: in an isolating workspace (or the default workspace) each new session works in its own `session-<id>` subfolder. Under DSH's default `workspace-write` permission preset the DSH sandbox confines writes to the session working directory, so that subfolder is also the write boundary: parent workspace files stay readable but not writable. Under full access (`danger-full-access`) only the working directory changes.
 - **Sidebar grouping**: sessions stay grouped under their workspace.
-- **Compatibility layer**: adapts DSH 0.2+ `candidateMatches` and 0.1 `sessionPath`, and handles blank-session directory conflicts. Developed and used on DSH desktop 0.3.0-rc.1.
+- **Compatibility layer**: on DSH 0.4 the Workspace main directory comes from its immutable environment record; session creation uses the public `cwd` branch and then attaches by id with `workspace.attachSession()`, never overriding the environment or Workspace path. Adaptation and verification target is DSH desktop 0.4.0-rc.1. Legacy 0.2+ `candidateMatches` and 0.1 `sessionPath` fallbacks remain unsupported and untested.
 
 ---
 
@@ -28,5 +28,6 @@
 
 ### Known limitations
 
-- Relies on several DSH internals; while a session is created the Workspace entity's `path` is redirected for a moment (serialized per workspace, verified afterwards).
+- Relies on several DSH internal/semi-public structures (environment records, registry lifecycle methods, the `sessionController.create` `cwd` branch, `webServer.exact`). DSH 0.4 no longer redirects environment/Workspace paths, but a major upgrade may still break compatibility.
+- The settings page and commands distinguish marker-written, effective-awaiting-verification, and enabled+verified states. Only a real isolated Session creation with a confirmed cwd marks a root verified; writing a marker alone is never presented as effective.
 - DSH's file sandbox is a policy check, not a kernel boundary; an approved escalation lets one call write outside the directory.

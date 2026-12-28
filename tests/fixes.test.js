@@ -203,6 +203,8 @@ test('api.setIsolatedPath disables the default workspace for real', async () => 
     const { registry } = fakeRegistry(root)
     const ctx = { workspaceRegistry: registry, logger: { info() {}, warn() {} } }
     const iso = createIsolationState(ctx)
+    iso.setCreateHookReady(true)
+    iso.setWorkingDirectoryHookReady(true)
     await iso.scanNow()
     const api = isolatedSessionsApi(ctx, iso)
     assert.equal(await api.isIsolatedPath(root), true)
@@ -234,6 +236,8 @@ test('session_isolation only enables registered workspaces and reports default i
       logger: { info() {}, warn() {} },
     }
     const iso = createIsolationState(ctx)
+    iso.setCreateHookReady(true)
+    iso.setWorkingDirectoryHookReady(true)
     await iso.scanNow()
     const api = isolatedSessionsApi(ctx, iso)
     registerIsolationTool(ctx, iso, api)

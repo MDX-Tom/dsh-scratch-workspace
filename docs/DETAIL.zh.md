@@ -4,7 +4,7 @@
 
 - **会话工作目录**：在已开启隔离的工作区（或默认工作区）中，每个新会话都在专属的 `session-<id>` 子目录中工作。在 DSH 默认的 `workspace-write` 权限下，DSH 沙箱把写入限制在会话工作目录内，因此该子目录同时是写入边界：母工作区文件可读不可写。切换到「完全访问」（`danger-full-access`）时，插件只改变工作目录，不提供写入隔离。
 - **侧边栏归组**：会话在侧边栏中仍归属于原工作区。
-- **兼容层**：同时适配 DSH 0.2+ 的 `candidateMatches` 与 0.1 的 `sessionPath`，并处理空白会话复用时的目录冲突；开发与使用环境为 DSH desktop 0.3.0-rc.1。
+- **兼容层**：DSH 0.4 通过工作区默认环境的不可变记录解析主目录；创建会话时先走公开 `cwd` 分支，再按 id `workspace.attachSession()`，不覆盖 environment 或 Workspace 路径。适配与验证目标为 DSH desktop 0.4.0-rc.1；0.2+ `candidateMatches` 与 0.1 `sessionPath` 回退保留但不受支持、未回归验证。
 
 ---
 
@@ -28,7 +28,8 @@
 
 ### 已知限制
 
-- 插件依赖 DSH 的若干内部结构；创建会话的瞬间会临时改写 Workspace 实体的 `path`（同一工作区串行，结束后校验修复）。
+- 插件依赖 DSH 的若干内部/半公开结构（environment 记录、会话生命周期方法、`sessionController.create` 的 `cwd` 分支、`webServer.exact`）；0.4 下不重定向 environment/Workspace 路径，但大版本升级仍可能破坏兼容性。
+- 设置页/命令区分“已写标记”“已启用（等待新会话验证）”“已验证”；只有实际隔离会话创建并确认 cwd 后才显示已验证，标记写入本身不再显示为已生效。
 - 文件沙箱是 DSH 的策略检查而非内核边界；用户批准提权后，单次调用可写到工作目录之外。
 
 ---
