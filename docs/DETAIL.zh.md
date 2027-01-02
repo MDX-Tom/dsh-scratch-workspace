@@ -4,7 +4,7 @@
 
 - **会话工作目录**：在已开启隔离的工作区（或默认工作区）中，每个新会话都在专属的 `session-<id>` 子目录中工作。在 DSH 默认的 `workspace-write` 权限下，DSH 沙箱把写入限制在会话工作目录内，因此该子目录同时是写入边界：母工作区文件可读不可写。切换到「完全访问」（`danger-full-access`）时，插件只改变工作目录，不提供写入隔离。
 - **侧边栏归组**：会话在侧边栏中仍归属于原工作区。
-- **兼容层**：DSH 0.4 通过工作区默认环境的不可变记录解析主目录；创建会话时先走公开 `cwd` 分支，再按 id `workspace.attachSession()`，不覆盖 environment 或 Workspace 路径。适配与验证目标为 DSH desktop 0.4.0-rc.1；0.2+ `candidateMatches` 与 0.1 `sessionPath` 回退保留但不受支持、未回归验证。
+- **兼容层**：DSH 0.4 通过工作区默认环境的不可变记录解析主目录；创建会话时先走公开 `cwd` 分支，再按 id `workspace.attachSession()`，不覆盖 environment 或 Workspace 路径。适配与验证目标为 DSH desktop 0.4.0-rc.2；0.2+ `candidateMatches` 与 0.1 `sessionPath` 回退保留但不受支持、未回归验证。0.4.0-rc.2 的会话环境面板读取会话列表快照中的创建目录：客户端监听会话列表中的任何标题变化（首次命名、手动改名、连续改名不依赖目录名模式），启动时对账一次，标题变化后刷新列表并延迟补拉一次以覆盖改名竞争窗口；HTTP/HTTPS 浏览器部署下还会收到 `/scratch-workspace/events` 的 `session-renamed` SSE 事件。桌面版通过 `dsh-app://` 加载界面且不桥接 EventSource，使用列表监听路径取得真实新目录。
 
 ---
 

@@ -8,7 +8,7 @@
  *    confine writes to the session working directory.
  * 2. A compatibility layer for DSH 0.4 host internals (environment directories,
  *    session lifecycle by id) with 0.1.x–0.3.x fallbacks retained but not
- *    regression-tested. Targets DSH desktop 0.4.0-rc.1.
+ *    regression-tested. Targets DSH desktop 0.4.0-rc.2.
  * 3. Sidebar grouping of session directories under their parent Workspace.
  * 4. Lifecycle GC that removes *empty* abandoned session directories.
  *
@@ -33,6 +33,7 @@ import { registerIsolationTool } from './lib/tool.js'
 import { registerCommands } from './lib/command.js'
 import { registerWebRoutes } from './lib/web.js'
 import { serviceOf } from './lib/host.js'
+import { createEventHub } from './lib/events.js'
 
 export const name = 'dsh-scratch-workspace'
 
@@ -41,6 +42,11 @@ export const inject = ['sessionController', 'workspaceRegistry', 'tools', 'comma
 async function apply(ctx, config = {}) {
   const renameByTitle = config?.renameByTitle !== false
   const iso = createIsolationState(ctx)
+  const events = createEventHub()
+  const notifyRenamed = (renamed) => {
+    if (!renamed?.to) return
+    events.emit({ type: 'session-renamed', ...renamed })
+  }
 
   // Every patch registers its disposer the moment it is installed, and the
   // cleanup effect exists before the first patch: a failure anywhere in this
@@ -67,7 +73,7 @@ async function apply(ctx, config = {}) {
 
   try {
     track(patchRegistry(serviceOf(ctx, 'workspaceRegistry'), iso))
-    track(patchSessionCreate(ctx, iso, { renameByTitle }))
+    track(patchSessionCreate(ctx, iso, { renameByTitle, onRenamed: notifyRenamed }))
     track(patchWorkingDirectory(ctx, iso))
     track(patchFs(ctx, iso))
 
@@ -93,9 +99,11 @@ async function apply(ctx, config = {}) {
         const sessionId = session?.id
         if (!sessionId) return
         const reg = serviceOf(ctx, 'workspaceRegistry')
-        renameSessionDirToTitle(sessionId, title, iso, reg, ctx, session).catch((error) => {
-          ctx.logger?.warn?.(`dsh-scratch-workspace: title rename failed for ${sessionId}: ${error?.message ?? error}`)
-        })
+        renameSessionDirToTitle(sessionId, title, iso, reg, ctx, session)
+          .then(notifyRenamed)
+          .catch((error) => {
+            ctx.logger?.warn?.(`dsh-scratch-workspace: title rename failed for ${sessionId}: ${error?.message ?? error}`)
+          })
       }))
     }
 
@@ -103,12 +111,12 @@ async function apply(ctx, config = {}) {
     // when it is replaced, the old routes go with it and the new one gets fresh ones.
     const initialWs = serviceOf(ctx, 'webServer')
     if (initialWs) {
-      track(registerWebRoutes(ctx, initialWs, iso, api))
+      track(registerWebRoutes(ctx, initialWs, iso, api, events))
     } else if (typeof ctx.inject === 'function') {
       ctx.inject(['webServer'], (innerCtx) => {
         const ws = serviceOf(innerCtx, 'webServer')
         if (!ws) return
-        const off = registerWebRoutes(ctx, ws, iso, api)
+        const off = registerWebRoutes(ctx, ws, iso, api, events)
         if (typeof innerCtx.effect === 'function') innerCtx.effect(() => off)
         else track(off)
       })

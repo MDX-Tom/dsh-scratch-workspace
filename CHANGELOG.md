@@ -5,6 +5,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.1] - 2027-01-02
+
+### Fixed — DSH 0.4.0-rc.2 compatibility
+- DSH 0.4.0-rc.2's session environment panel reads the session's creation directory from the client session-list snapshot and marks missing folders as unavailable. After a title-based directory rename, the earlier `api-session/added` snapshot kept the old path until a full list refresh.
+- Rename completion now returns the old and new directories and broadcasts a `session-renamed` Server-Sent Event on `/scratch-workspace/events` for HTTP/HTTPS browser deployments. A no-op rename emits no duplicate event.
+- The client also observes the DSH session-list store directly for **any** session title change (first auto-title, subsequent manual renames and repeated renames included) and asks the DSH client session service to refresh the list, with a delayed follow-up pull to cover a rename that finishes slightly after the first pull. A one-time reconciliation pull at client startup recovers sessions renamed before the client was loaded. This path does not depend on EventSource or directory-name patterns, so it works in the Electron desktop shell, which bridges `fetch` over IPC but loads the UI from `dsh-app://` and does not bridge EventSource. After the list refresh the host projection returns the real renamed directory, so the session environment panel no longer reports an existing folder as unavailable.
+- The SSE route is owner-only and GET-only, sends `retry: 5000` and cleans up subscribers on disconnect or plugin disposal.
+- Adapted and verified against DSH desktop `0.4.0-rc.2`; declared `engines.dsh: ^0.4.0-rc.2`. Added regression tests for rename events, SSE framing/authorization, desktop `file://` list-store detection/refresh and web SSE refresh.
+
 ## [0.4.0] - 2026-12-28
 
 ### Changed — DSH 0.4 compatibility

@@ -35,7 +35,7 @@
 | 评估维度 | 原生 DSH | 早期补丁 (`dsh-session-isolation`) | dsh-scratch-workspace (本插件) |
 | :--- | :--- | :--- | :--- |
 | **会话工作目录** | 同一工作区共享一个目录 | 独立 `session-<id>` 子目录 | **独立 `session-<id>` 子目录；`workspace-write` 下即写入边界** |
-| **DSH 版本兼容** | — | 依赖 0.1.x 的 `sessionPath` | **适配与验证目标为 DSH desktop 0.4.0-rc.1（environment 目录模型）；旧版 `candidateMatches` / `sessionPath` 回退保留但不受支持、未回归验证** |
+| **DSH 版本兼容** | — | 依赖 0.1.x 的 `sessionPath` | **适配与验证目标为 DSH desktop 0.4.0-rc.2（environment 目录模型）；旧版 `candidateMatches` / `sessionPath` 回退保留但不受支持、未回归验证** |
 | **侧边栏** | — | 校验失效时退化为未分组 | **会话归属原工作区** |
 | **磁盘清理** | 无 | 无 | **删除/归档时回收空目录 + 定期回收空的废弃目录；含文件的目录永不删除** |
 | **默认工作区** | 共享目录 | 需手动放置 `.dsh-isolate` | **默认自动隔离，可用 `/scratch disable` 关闭** |
@@ -62,7 +62,7 @@
 
 ## 与 DSH 沙箱的关系
 
-本插件本身**不拦截**任何文件读写，它做的是把会话的**工作目录**换成独立子目录。是否真正限制写入，由 DSH 自带的沙箱决定。以下内容基于 DSH 0.4.0-rc.1 安装包内置的 `@deepseek-ai/dsh-fs-sandbox`、`@deepseek-ai/dsh-sandbox-policy` 和 `@deepseek-ai/dsh-base` 组合：
+本插件本身**不拦截**任何文件读写，它做的是把会话的**工作目录**换成独立子目录。是否真正限制写入，由 DSH 自带的沙箱决定。以下内容基于 DSH 0.4.0-rc.2 安装包内置的 `@deepseek-ai/dsh-fs-sandbox`、`@deepseek-ai/dsh-sandbox-policy` 和 `@deepseek-ai/dsh-base` 组合：
 
 - DSH 默认组合包含 `dsh-sandbox-policy`（默认模式 `workspace-write`，可用环境变量 `DSH_PERMISSION_MODE` 覆盖）、`dsh-fs-sandbox`（文件工具）和 `dsh-bash-sandbox`（macOS 上用 Seatbelt）。
 - 沙箱的「工作区根」就是**会话的工作目录**（由 working-directory 服务给出），工作目录移动时边界随之移动。
@@ -104,8 +104,9 @@ flowchart LR
 5. **DSH 兼容与旧会话恢复**：
    - 通过工作区默认环境的不可变记录读取主目录：`workspaceRegistry.environments.get(defaultEnvironmentId).resources[0].path`，回退到 `mainDirectory()`（0.4 已移除 `Workspace.path`）。
    - 使用 `ctx[Symbol.for('cordis.root')]` 解析根上下文（Cordis 4 中读取 `ctx.root` 会抛错）。
-   - 按宿主能力选择目录事件：0.3+ 记录 `workspace-root/change`，更早版本记录 `working-directory/change`。
-   - 旧会话按「会话日志 → 目录名短 ID → 父会话目录 → 新建目录」顺序找回目录。
+- 按宿主能力选择目录事件：0.3+ 记录 `workspace-root/change`，更早版本记录 `working-directory/change`。
+- 旧会话按「会话日志 → 目录名短 ID → 父会话目录 → 新建目录」顺序找回目录。
+- DSH 0.4.0-rc.2 的会话环境面板读取会话列表快照中的创建目录。客户端会监听 DSH 会话列表中的任何标题变化（首次自动命名、手动改名与连续多次改名），并在启动时做一次列表对账；标题变化后刷新列表，并延迟再拉取一次，以覆盖改名刚完成的竞争窗口。HTTP/HTTPS 浏览器部署下，插件还会通过 `/scratch-workspace/events`（SSE）发出 `session-renamed` 事件立即触发这次刷新。刷新后列表投影返回真实的新目录，避免把仍存在的会话目录误标为“不可用”。桌面版通过 `dsh-app://` 加载界面且不桥接 `EventSource`，因此以会话列表监听路径为准；该路径不依赖目录名模式，多次改名不会漏检。
 6. **有效状态与文案**：设置页/命令区分“已写入标记”“已启用（等待新会话验证）”“已开启·已验证”。只有插件 hook 就绪、roots 命中且最近一次隔离会话创建经实际 `workingDirectory.get`/header cwd 校验通过，才把工作区记为“已验证”；slash 命令不再仅凭磁盘 marker 报成功。
 
 > [!WARNING]

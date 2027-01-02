@@ -1,6 +1,6 @@
 {
   "name": "dsh-scratch-workspace",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "DeepSeek Harness 会话工作目录隔离插件 — 每个新会话使用独立 session-<id> 目录（DSH 默认 workspace-write 权限下即写入边界），会话在侧边栏归属原工作区，并自动回收空的废弃目录",
   "author": "Mi Tom <6468993+MDX-Tom@users.noreply.github.com>",
   "license": "MIT",
@@ -39,7 +39,7 @@
   },
   "engines": {
     "node": ">=22",
-    "dsh": "^0.4.0-rc.1"
+    "dsh": "^0.4.0-rc.2"
   },
   "dsh": {
     "bundle": {
